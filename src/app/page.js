@@ -253,7 +253,7 @@ export default function Home() {
   };
 
   const formatWhatsAppMessage = (order) => {
-    let msg = `BURGER BHAU\n\n`;
+    let msg = `BURGER BHAU Kothariya\n\n`;
     const grouped = order.items.reduce((acc, item) => {
       if (!acc[item.category]) acc[item.category] = [];
       acc[item.category].push(item);
