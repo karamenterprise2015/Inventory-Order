@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Search, Moon, Sun, ShoppingCart, RefreshCw, ArrowRight,
+  Search, ShoppingCart, RefreshCw, ArrowRight,
   ClipboardList, ChevronRight, AlertCircle, X, Clock,
   Eye, EyeOff, MessageCircle, CheckCircle2, Copy, Check, Flame, ShoppingBag, Trash2, Plus
 } from 'lucide-react';
@@ -47,7 +47,6 @@ export default function Home() {
   const [activeCategory, setActiveCategory] = useState('');
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isAddCatalogOpen, setIsAddCatalogOpen] = useState(false);
-  const [theme, setTheme] = useState('light');
   const [showPrice, setShowPrice] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -85,9 +84,7 @@ export default function Home() {
   // ─── Init ──────────────────────────────────────────────
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('inventory_theme') || 'light';
-      setTheme(saved);
-      document.documentElement.setAttribute('data-theme', saved);
+      document.documentElement.setAttribute('data-theme', 'light');
     }
 
     fetch('/api/items')
@@ -138,13 +135,6 @@ export default function Home() {
       .then(r => r.json())
       .then(d => { if (d.success) setOrders(d.orders); })
       .catch(e => console.error('Failed to load orders:', e));
-  };
-
-  const toggleTheme = () => {
-    const next = theme === 'light' ? 'dark' : 'light';
-    setTheme(next);
-    localStorage.setItem('inventory_theme', next);
-    document.documentElement.setAttribute('data-theme', next);
   };
 
   // ─── Data ──────────────────────────────────────────────
@@ -473,18 +463,10 @@ export default function Home() {
               whileTap={{ scale: 0.95 }}
               onClick={() => setIsAddCatalogOpen(true)}
               style={styles.addCatalogBtn}
-              aria-label="Add product or category"
+              aria-label="Manage products and categories"
             >
               <Plus size={16} strokeWidth={2.5} />
-              <span>Add</span>
-            </motion.button>
-            <motion.button
-              whileTap={{ scale: 0.9 }}
-              onClick={toggleTheme}
-              style={styles.iconBtn}
-              aria-label="Toggle theme"
-            >
-              {theme === 'light' ? <Moon size={18} /> : <Sun size={18} />}
+              <span>Manage</span>
             </motion.button>
             <motion.button
               whileTap={{ scale: 0.9 }}
@@ -1100,10 +1082,11 @@ export default function Home() {
           )}
         </AnimatePresence>
 
-        {/* ─── Add Product & Category Panel ─── */}
+        {/* ─── Manage Catalog Panel (Add / Edit / Delete) ─── */}
         <AddCatalogModal
           isOpen={isAddCatalogOpen}
           onClose={() => setIsAddCatalogOpen(false)}
+          items={items}
           categories={modalCategories}
           onProductAdded={(newItem) => {
             setItems(prev => [...prev, newItem]);
@@ -1111,9 +1094,38 @@ export default function Home() {
             setActiveTab('catalog');
             showPendingToast(`Added "${newItem.name}"`);
           }}
+          onProductUpdated={(updatedItem) => {
+            setItems(prev => prev.map(i => (i.id === updatedItem.id ? updatedItem : i)));
+            setCart(prev => prev.map(c => (c.id === updatedItem.id ? { ...c, ...updatedItem } : c)));
+            showPendingToast(`Updated "${updatedItem.name}"`);
+          }}
+          onProductDeleted={(deletedId) => {
+            setItems(prev => prev.filter(i => i.id !== deletedId));
+            setCart(prev => prev.filter(c => c.id !== deletedId));
+            showPendingToast('Product deleted');
+          }}
           onCategoryAdded={(newCat) => {
             setCatalogCategories(prev => [...prev, newCat]);
             showPendingToast(`Category "${newCat.name}" added`);
+          }}
+          onCategoryUpdated={(oldName, updatedCat) => {
+            setCatalogCategories(prev => {
+              const exists = prev.some(c => c.name === oldName);
+              if (exists) {
+                return prev.map(c => (c.name === oldName ? updatedCat : c));
+              }
+              return [...prev, updatedCat];
+            });
+            if (oldName !== updatedCat.name) {
+              setItems(prev => prev.map(i => (i.category === oldName ? { ...i, category: updatedCat.name } : i)));
+              setCart(prev => prev.map(c => (c.category === oldName ? { ...c, category: updatedCat.name } : c)));
+              if (activeCategory === oldName) setActiveCategory(updatedCat.name);
+            }
+            showPendingToast(`Updated category "${updatedCat.name}"`);
+          }}
+          onCategoryDeleted={(deletedName) => {
+            setCatalogCategories(prev => prev.filter(c => c.name !== deletedName));
+            showPendingToast(`Category "${deletedName}" deleted`);
           }}
         />
 

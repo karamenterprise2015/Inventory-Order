@@ -166,6 +166,83 @@ export const db = {
     }
   },
 
+  updateItem: async (itemId, itemData) => {
+    const parsedPrice = itemData.price !== null && itemData.price !== undefined && itemData.price !== ''
+      ? Number(itemData.price)
+      : null;
+
+    try {
+      const payload = {
+        name: itemData.name,
+        category: itemData.category,
+        unit: itemData.unit || null,
+        image: itemData.image || 'https://placehold.co/400x400/f8f5f1/e67e22?text=Product',
+        price: parsedPrice,
+      };
+
+      const { data, error } = await supabase
+        .from('products')
+        .update(payload)
+        .eq('id', itemId)
+        .select('id, name, category, unit, image, price')
+        .single();
+
+      if (error) {
+        console.error('Supabase updateItem error:', error);
+        throw error;
+      }
+
+      return {
+        id: data.id,
+        name: data.name,
+        category: data.category,
+        unit: data.unit,
+        image: data.image,
+        price: data.price !== null && data.price !== undefined ? Number(data.price) : null,
+      };
+    } catch (error) {
+      console.warn('Supabase updateItem fallback:', error.message);
+      const idx = itemsFallback.findIndex(i => i.id === itemId);
+      if (idx > -1) {
+        itemsFallback[idx] = {
+          ...itemsFallback[idx],
+          name: itemData.name,
+          category: itemData.category,
+          unit: itemData.unit || null,
+          image: itemData.image || itemsFallback[idx].image,
+          price: parsedPrice,
+        };
+        return itemsFallback[idx];
+      }
+      return null;
+    }
+  },
+
+  deleteItem: async (itemId) => {
+    try {
+      const { data, error } = await supabase
+        .from('products')
+        .delete()
+        .eq('id', itemId)
+        .select('id')
+        .single();
+
+      if (error) {
+        console.error('Supabase deleteItem error:', error);
+        throw error;
+      }
+
+      return data;
+    } catch (error) {
+      console.warn('Supabase deleteItem fallback:', error.message);
+      const idx = itemsFallback.findIndex(i => i.id === itemId);
+      if (idx > -1) {
+        return itemsFallback.splice(idx, 1)[0];
+      }
+      return null;
+    }
+  },
+
   getCategories: async () => {
     try {
       const { data, error } = await supabase
@@ -230,6 +307,71 @@ export const db = {
         return newCat;
       }
       return categoriesFallback.find(c => c.name.toLowerCase() === cleanName.toLowerCase());
+    }
+  },
+
+  updateCategory: async (oldName, catData) => {
+    const cleanNewName = catData.name.trim();
+    const cleanEmoji = (catData.emoji || '📦').trim() || '📦';
+
+    try {
+      const { data, error } = await supabase
+        .from('categories')
+        .update({ name: cleanNewName, emoji: cleanEmoji })
+        .eq('name', oldName)
+        .select('name, emoji')
+        .single();
+
+      if (error) {
+        console.error('Supabase updateCategory error:', error);
+        throw error;
+      }
+
+      if (oldName !== cleanNewName) {
+        await supabase
+          .from('products')
+          .update({ category: cleanNewName })
+          .eq('category', oldName);
+      }
+
+      return { name: data.name, emoji: data.emoji || '📦' };
+    } catch (error) {
+      console.warn('Supabase updateCategory fallback:', error.message);
+      const idx = categoriesFallback.findIndex(c => c.name === oldName);
+      if (idx > -1) {
+        categoriesFallback[idx] = { name: cleanNewName, emoji: cleanEmoji };
+      }
+      if (oldName !== cleanNewName) {
+        itemsFallback = itemsFallback.map(i =>
+          i.category === oldName ? { ...i, category: cleanNewName } : i
+        );
+      }
+      return { name: cleanNewName, emoji: cleanEmoji };
+    }
+  },
+
+  deleteCategory: async (categoryName) => {
+    try {
+      const { data, error } = await supabase
+        .from('categories')
+        .delete()
+        .eq('name', categoryName)
+        .select('name')
+        .single();
+
+      if (error) {
+        console.error('Supabase deleteCategory error:', error);
+        throw error;
+      }
+
+      return data;
+    } catch (error) {
+      console.warn('Supabase deleteCategory fallback:', error.message);
+      const idx = categoriesFallback.findIndex(c => c.name === categoryName);
+      if (idx > -1) {
+        return categoriesFallback.splice(idx, 1)[0];
+      }
+      return null;
     }
   },
 
