@@ -58,12 +58,179 @@ const INITIAL_ITEMS = [
   // Oils & Fats
   { id: '36', name: 'Oil', category: 'Oils & Fats', unit: 'box', image: 'https://m.media-amazon.com/images/I/71XEWRivd9L._AC_UF350,350_QL80_.jpg', price: 1821.00 },
 ];
+
+const INITIAL_CATEGORIES = [
+  { name: 'Bakery', emoji: '🥖' },
+  { name: 'Milk Products', emoji: '🧀' },
+  { name: 'Traditional Sauces', emoji: '🥫' },
+  { name: 'Sauces & Dressings', emoji: '🥫' },
+  { name: 'Toppings', emoji: '🫒' },
+  { name: 'Frozen/Prepared Foods', emoji: '🍟' },
+  { name: 'Packaging/Boxes', emoji: '📦' },
+  { name: 'Spices/Seasonings', emoji: '🌶️' },
+  { name: 'Oils & Fats', emoji: '🧈' },
+];
+
 // In-memory storage (resets on server restart) - fallback if Supabase not configured
+let itemsFallback = [...INITIAL_ITEMS];
+let categoriesFallback = [...INITIAL_CATEGORIES];
 let orders = [];
 
 export const db = {
-  getItems: () => {
-    return INITIAL_ITEMS;
+  getItems: async () => {
+    try {
+      const { data, error } = await supabase
+        .from('products')
+        .select('id, name, category, unit, image, price')
+        .order('sort_order', { ascending: true });
+
+      if (error) {
+        console.error('Supabase getItems error:', error);
+        throw error;
+      }
+
+      if (!data || data.length === 0) {
+        return itemsFallback;
+      }
+
+      return data.map(item => ({
+        id: item.id,
+        name: item.name,
+        category: item.category,
+        unit: item.unit,
+        image: item.image,
+        price: item.price !== null && item.price !== undefined ? Number(item.price) : null,
+      }));
+    } catch (error) {
+      console.warn('Supabase products fallback to INITIAL_ITEMS:', error.message);
+      return itemsFallback;
+    }
+  },
+
+  createItem: async (itemData) => {
+    const newItemId = `PRD-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+    const parsedPrice = itemData.price !== null && itemData.price !== undefined && itemData.price !== ''
+      ? Number(itemData.price)
+      : null;
+
+    try {
+      const { data: maxRows } = await supabase
+        .from('products')
+        .select('sort_order')
+        .order('sort_order', { ascending: false })
+        .limit(1);
+
+      const nextSortOrder = (maxRows && maxRows.length > 0 ? Number(maxRows[0].sort_order) : 36) + 1;
+
+      const payload = {
+        id: newItemId,
+        name: itemData.name,
+        category: itemData.category,
+        unit: itemData.unit || null,
+        image: itemData.image || 'https://placehold.co/400x400/f8f5f1/e67e22?text=Product',
+        price: parsedPrice,
+        sort_order: nextSortOrder,
+      };
+
+      const { data, error } = await supabase
+        .from('products')
+        .insert(payload)
+        .select('id, name, category, unit, image, price')
+        .single();
+
+      if (error) {
+        console.error('Supabase createItem error:', error);
+        throw error;
+      }
+
+      return {
+        id: data.id,
+        name: data.name,
+        category: data.category,
+        unit: data.unit,
+        image: data.image,
+        price: data.price !== null && data.price !== undefined ? Number(data.price) : null,
+      };
+    } catch (error) {
+      console.warn('Supabase createItem fallback:', error.message);
+      const fallbackItem = {
+        id: newItemId,
+        name: itemData.name,
+        category: itemData.category,
+        unit: itemData.unit || null,
+        image: itemData.image || 'https://placehold.co/400x400/f8f5f1/e67e22?text=Product',
+        price: parsedPrice,
+      };
+      itemsFallback.push(fallbackItem);
+      return fallbackItem;
+    }
+  },
+
+  getCategories: async () => {
+    try {
+      const { data, error } = await supabase
+        .from('categories')
+        .select('name, emoji')
+        .order('sort_order', { ascending: true });
+
+      if (error) {
+        console.error('Supabase getCategories error:', error);
+        throw error;
+      }
+
+      if (!data || data.length === 0) {
+        return categoriesFallback;
+      }
+
+      return data.map(cat => ({
+        name: cat.name,
+        emoji: cat.emoji || '📦',
+      }));
+    } catch (error) {
+      console.warn('Supabase categories fallback:', error.message);
+      return categoriesFallback;
+    }
+  },
+
+  createCategory: async (catData) => {
+    const cleanName = catData.name.trim();
+    const cleanEmoji = (catData.emoji || '📦').trim() || '📦';
+
+    try {
+      const { data: maxRows } = await supabase
+        .from('categories')
+        .select('sort_order')
+        .order('sort_order', { ascending: false })
+        .limit(1);
+
+      const nextSortOrder = (maxRows && maxRows.length > 0 ? Number(maxRows[0].sort_order) : 9) + 1;
+
+      const { data, error } = await supabase
+        .from('categories')
+        .insert({
+          name: cleanName,
+          emoji: cleanEmoji,
+          sort_order: nextSortOrder,
+        })
+        .select('name, emoji')
+        .single();
+
+      if (error) {
+        console.error('Supabase createCategory error:', error);
+        throw error;
+      }
+
+      return { name: data.name, emoji: data.emoji || '📦' };
+    } catch (error) {
+      console.warn('Supabase createCategory fallback:', error.message);
+      const exists = categoriesFallback.some(c => c.name.toLowerCase() === cleanName.toLowerCase());
+      if (!exists) {
+        const newCat = { name: cleanName, emoji: cleanEmoji };
+        categoriesFallback.push(newCat);
+        return newCat;
+      }
+      return categoriesFallback.find(c => c.name.toLowerCase() === cleanName.toLowerCase());
+    }
   },
 
   getOrders: async () => {
@@ -99,15 +266,18 @@ export const db = {
   },
 
   createOrder: async (orderData) => {
+    const orderStatus = orderData.status === 'Pending' ? 'Pending' : 'Ordered';
+    const idPrefix = orderStatus === 'Pending' ? 'PND' : 'ORD';
+
     // Try Supabase first
     try {
       const newOrder = {
-        id: `ORD-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+        id: `${idPrefix}-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
         person_name: orderData.personName || 'Unnamed Person',
         notes: orderData.notes || '',
         items: orderData.items || [],
         total_items: orderData.items.reduce((sum, item) => sum + item.quantity, 0),
-        status: 'Ordered',
+        status: orderStatus,
       };
 
       const { data, error } = await supabase
@@ -137,12 +307,12 @@ export const db = {
       console.error('Full error:', error);
       // Fallback to in-memory storage
       const newOrder = {
-        id: `ORD-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+        id: `${idPrefix}-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
         personName: orderData.personName || 'Unnamed Person',
         notes: orderData.notes || '',
         items: orderData.items || [],
         totalItems: orderData.items.reduce((sum, item) => sum + item.quantity, 0),
-        status: 'Ordered',
+        status: orderStatus,
         createdAt: new Date().toISOString(),
       };
 
@@ -152,6 +322,8 @@ export const db = {
   },
 
   updateOrder: async (orderId, orderData) => {
+    const orderStatus = orderData.status === 'Pending' ? 'Pending' : 'Ordered';
+
     // Try Supabase first
     try {
       const updatePayload = {
@@ -159,7 +331,7 @@ export const db = {
         notes: orderData.notes || '',
         items: orderData.items || [],
         total_items: orderData.items.reduce((sum, item) => sum + item.quantity, 0),
-        status: 'Ordered',
+        status: orderStatus,
         created_at: new Date().toISOString(),
       };
 
@@ -197,7 +369,7 @@ export const db = {
           notes: orderData.notes || '',
           items: orderData.items || [],
           totalItems: orderData.items.reduce((sum, item) => sum + item.quantity, 0),
-          status: 'Ordered',
+          status: orderStatus,
           createdAt: new Date().toISOString(),
         };
         return orders[orderIndex];
@@ -305,9 +477,9 @@ export const db = {
 
       if (error) throw error;
 
-      // Filter out cancelled orders and transform data
+      // Filter out cancelled and pending orders and transform data
       const filteredOrders = data
-        .filter(order => order.status !== 'Cancelled')
+        .filter(order => order.status !== 'Cancelled' && order.status !== 'Pending')
         .map(order => ({
           id: order.id,
           personName: order.person_name,
@@ -373,7 +545,7 @@ export const db = {
       console.warn('Supabase error, using in-memory fallback:', error.message);
       // Fallback to in-memory storage
       const filteredOrders = orders.filter(order => {
-        if (order.status === 'Cancelled') return false;
+        if (order.status === 'Cancelled' || order.status === 'Pending') return false;
 
         const orderDate = new Date(order.createdAt);
         const orderYear = orderDate.getFullYear();

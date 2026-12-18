@@ -2,15 +2,16 @@
 
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Package, History, BarChart3, Flame } from 'lucide-react';
+import { Package, History, BarChart3, Clock } from 'lucide-react';
 
 const navItems = [
   { key: 'catalog', label: 'Products', icon: Package },
+  { key: 'pending', label: 'Pending', icon: Clock },
   { key: 'orders', label: 'Orders', icon: History },
   { key: 'analytics', label: 'Reports', icon: BarChart3 },
 ];
 
-export default function BottomNavigation({ activeTab, setActiveTab }) {
+export default function BottomNavigation({ activeTab, setActiveTab, pendingCount = 0 }) {
   return (
     <>
       {/* ─── Desktop Sidebar Navigation ─── */}
@@ -50,6 +51,9 @@ export default function BottomNavigation({ activeTab, setActiveTab }) {
                   <Icon size={18} strokeWidth={isActive ? 2.5 : 2} />
                 </div>
                 <span>{item.label}</span>
+                {item.key === 'pending' && pendingCount > 0 && (
+                  <span style={styles.navBadge}>{pendingCount}</span>
+                )}
                 {isActive && (
                   <motion.div
                     layoutId="sidebarIndicator"
@@ -101,7 +105,12 @@ export default function BottomNavigation({ activeTab, setActiveTab }) {
                   zIndex: 2,
                 }}
               >
-                <Icon size={21} strokeWidth={isActive ? 2.5 : 2} />
+                <div style={{ position: 'relative', display: 'inline-flex' }}>
+                  <Icon size={21} strokeWidth={isActive ? 2.5 : 2} />
+                  {item.key === 'pending' && pendingCount > 0 && (
+                    <span style={styles.mobileNavBadge}>{pendingCount}</span>
+                  )}
+                </div>
                 <span style={{
                   fontSize: '11px',
                   fontWeight: isActive ? '800' : '600',
@@ -250,5 +259,32 @@ const styles = {
     background: 'var(--accent)',
     borderRadius: 'var(--radius-full)',
     boxShadow: '0 2px 8px rgba(230, 126, 34, 0.4)',
+  },
+  navBadge: {
+    marginLeft: 'auto',
+    backgroundColor: 'var(--accent)',
+    color: '#ffffff',
+    fontSize: '11px',
+    fontWeight: '800',
+    padding: '2px 7px',
+    borderRadius: 'var(--radius-full)',
+    lineHeight: '1.2',
+  },
+  mobileNavBadge: {
+    position: 'absolute',
+    top: '-5px',
+    right: '-9px',
+    backgroundColor: 'var(--accent)',
+    color: '#ffffff',
+    fontSize: '10px',
+    fontWeight: '800',
+    minWidth: '16px',
+    height: '16px',
+    padding: '0 4px',
+    borderRadius: 'var(--radius-full)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    boxShadow: '0 2px 6px rgba(230, 126, 34, 0.4)',
   },
 };

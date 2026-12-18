@@ -4,7 +4,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { motion, useMotionValue, useTransform } from 'framer-motion';
 import { ChevronRight, Check, ArrowRight } from 'lucide-react';
 
-export default function SwipeConfirm({ onConfirm, isSubmitting, isSuccess }) {
+export default function SwipeConfirm({ onConfirm, isSubmitting, isSuccess, isPendingMode = false }) {
   const trackRef = useRef(null);
   const [trackWidth, setTrackWidth] = useState(0);
   const [isDesktop, setIsDesktop] = useState(false);
@@ -63,16 +63,16 @@ export default function SwipeConfirm({ onConfirm, isSubmitting, isSuccess }) {
         {isSuccess ? (
           <>
             <Check size={22} strokeWidth={3} />
-            <span>Order Placed!</span>
+            <span>{isPendingMode ? 'Saved to Pending!' : 'Order Placed!'}</span>
           </>
         ) : isSubmitting ? (
           <>
             <div style={styles.spinner} />
-            <span>Placing Order...</span>
+            <span>{isPendingMode ? 'Saving...' : 'Placing Order...'}</span>
           </>
         ) : (
           <>
-            <span>Place Order</span>
+            <span>{isPendingMode ? 'Save as Pending' : 'Place Order'}</span>
             <ArrowRight size={20} strokeWidth={2.5} />
           </>
         )}
@@ -113,7 +113,7 @@ export default function SwipeConfirm({ onConfirm, isSubmitting, isSuccess }) {
           color: 'var(--text-secondary)',
         }}
       >
-        Swipe to Place Order →
+        {isPendingMode ? 'Swipe to Save Pending →' : 'Swipe to Place Order →'}
       </motion.span>
 
       {/* Center status */}
@@ -126,7 +126,9 @@ export default function SwipeConfirm({ onConfirm, isSubmitting, isSuccess }) {
             color: isSuccess ? '#ffffff' : 'var(--accent)',
           }}
         >
-          {isSuccess ? 'Order Placed! ✓' : 'Placing Order...'}
+          {isSuccess
+            ? (isPendingMode ? 'Saved to Pending! ✓' : 'Order Placed! ✓')
+            : (isPendingMode ? 'Saving...' : 'Placing Order...')}
         </motion.span>
       )}
 

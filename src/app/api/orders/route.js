@@ -35,7 +35,8 @@ export async function POST(request) {
     const newOrder = await db.createOrder({
       personName: body.personName.trim(),
       notes: body.notes ? body.notes.trim() : '',
-      items: body.items
+      items: body.items,
+      status: body.status === 'Pending' ? 'Pending' : 'Ordered'
     });
 
     return NextResponse.json({ success: true, order: newOrder }, { status: 201 });
@@ -78,7 +79,8 @@ export async function PUT(request) {
     const updatedOrder = await db.updateOrder(orderId, {
       personName: body.personName.trim(),
       notes: body.notes ? body.notes.trim() : '',
-      items: body.items
+      items: body.items,
+      status: body.status === 'Pending' ? 'Pending' : 'Ordered'
     });
 
     return NextResponse.json({ success: true, order: updatedOrder });

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, ShoppingBag, User, FileText, AlertCircle } from 'lucide-react';
+import { X, ShoppingBag, User, FileText, AlertCircle, Clock, Trash2, RefreshCw, ArrowRight } from 'lucide-react';
 import SwipeConfirm from './SwipeConfirm';
 import QuantitySelector from './QuantitySelector';
 
@@ -14,10 +14,14 @@ export default function CartDrawer({
   onPlaceOrder,
   isSubmitting,
   isSuccess,
-  reorderOrderId
+  reorderOrderId,
+  activePendingOrder,
+  onUpdatePending,
+  onDeletePending,
 }) {
   const [personName, setPersonName] = useState('');
   const [notes, setNotes] = useState('');
+  const [saveAsPending, setSaveAsPending] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [isDesktop, setIsDesktop] = useState(false);
 
@@ -35,6 +39,22 @@ export default function CartDrawer({
     }
   }, []);
 
+  useEffect(() => {
+    if (activePendingOrder) {
+      setPersonName(activePendingOrder.personName || '');
+      setNotes(activePendingOrder.notes || '');
+      setSaveAsPending(false);
+      setErrorMsg('');
+    }
+  }, [activePendingOrder]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setSaveAsPending(false);
+      setErrorMsg('');
+    }
+  }, [isOpen]);
+
   const handlePersonNameChange = (val) => {
     setPersonName(val);
     if (typeof window !== 'undefined') {
@@ -43,14 +63,31 @@ export default function CartDrawer({
     if (val.trim()) setErrorMsg('');
   };
 
-  const handleConfirmOrder = () => {
+  const validatePersonName = () => {
     if (!personName.trim()) {
-      setErrorMsg('Please enter your name to place the order.');
+      setErrorMsg('Please enter your name to continue.');
       const input = document.getElementById('person-name-input');
       if (input) input.scrollIntoView({ behavior: 'smooth' });
-      return;
+      return false;
     }
-    onPlaceOrder({ personName: personName.trim(), notes: notes.trim() });
+    return true;
+  };
+
+  const handleConfirmOrder = () => {
+    if (!validatePersonName()) return;
+    onPlaceOrder({
+      personName: personName.trim(),
+      notes: notes.trim(),
+      saveAsPending: !activePendingOrder && !reorderOrderId && saveAsPending,
+    });
+  };
+
+  const handleUpdatePendingClick = () => {
+    if (!validatePersonName() || !onUpdatePending) return;
+    onUpdatePending({
+      personName: personName.trim(),
+      notes: notes.trim(),
+    });
   };
 
   const totalQuantity = cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -98,10 +135,18 @@ export default function CartDrawer({
             <div style={styles.drawerHeader}>
               <div>
                 <h2 style={styles.title}>
-                  {reorderOrderId ? `Update Order #${reorderOrderId.slice(-6).toUpperCase()}` : 'Your Order'}
+                  {activePendingOrder
+                    ? `Pending List #${activePendingOrder.id.slice(-6).toUpperCase()}`
+                    : reorderOrderId
+                      ? `Update Order #${reorderOrderId.slice(-6).toUpperCase()}`
+                      : 'Your Order'}
                 </h2>
                 <p style={styles.subtitle}>
-                  {reorderOrderId ? 'Modify items & update in Supabase' : `${totalQuantity} ${totalQuantity === 1 ? 'item' : 'items'} selected`}
+                  {activePendingOrder
+                    ? 'Place order, update list, or delete'
+                    : reorderOrderId
+                      ? 'Modify items & update in Supabase'
+                      : `${totalQuantity} ${totalQuantity === 1 ? 'item' : 'items'} selected`}
                 </p>
               </div>
               <motion.button
@@ -203,6 +248,35 @@ export default function CartDrawer({
                           style={styles.textareaInput}
                         />
                       </div>
+
+                      {/* Pending Order Tick Mark (for new orders) */}
+                      {!activePendingOrder && !reorderOrderId && (
+                        <label
+                          htmlFor="save-pending-checkbox"
+                          style={{
+                            ...styles.pendingCheckboxCard,
+                            borderColor: saveAsPending ? 'var(--accent)' : 'var(--border)',
+                            backgroundColor: saveAsPending ? 'var(--accent-light)' : 'var(--surface-secondary)',
+                          }}
+                        >
+                          <input
+                            id="save-pending-checkbox"
+                            type="checkbox"
+                            checked={saveAsPending}
+                            onChange={(e) => setSaveAsPending(e.target.checked)}
+                            style={styles.pendingCheckboxInput}
+                          />
+                          <div style={styles.pendingCheckboxText}>
+                            <span style={styles.pendingCheckboxTitle}>
+                              <Clock size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                              Save as Pending Order
+                            </span>
+                            <span style={styles.pendingCheckboxSub}>
+                              Save this product list to the Pending queue to order later
+                            </span>
+                          </div>
+                        </label>
+                      )}
                     </div>
                   </div>
                 )}
@@ -212,11 +286,47 @@ export default function CartDrawer({
             {/* Action Footer */}
             {cart.length > 0 && (
               <div style={styles.actionPanel}>
-                <SwipeConfirm
-                  onConfirm={handleConfirmOrder}
-                  isSubmitting={isSubmitting}
-                  isSuccess={isSuccess}
-                />
+                {activePendingOrder ? (
+                  <div style={styles.pendingActionsWrap}>
+                    <motion.button
+                      whileTap={{ scale: 0.98 }}
+                      whileHover={{ boxShadow: '0 6px 20px rgba(230, 126, 34, 0.3)' }}
+                      onClick={handleConfirmOrder}
+                      disabled={isSubmitting}
+                      style={styles.pendingPlaceBtn}
+                    >
+                      <span>{isSubmitting ? 'Processing...' : 'Place Order'}</span>
+                      <ArrowRight size={18} strokeWidth={2.5} />
+                    </motion.button>
+                    <div style={styles.pendingSecondaryRow}>
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        onClick={handleUpdatePendingClick}
+                        disabled={isSubmitting}
+                        style={styles.pendingUpdateBtn}
+                      >
+                        <RefreshCw size={15} />
+                        <span>Update</span>
+                      </motion.button>
+                      <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        onClick={() => onDeletePending && onDeletePending(activePendingOrder)}
+                        disabled={isSubmitting}
+                        style={styles.pendingDeleteBtn}
+                      >
+                        <Trash2 size={15} />
+                        <span>Delete List</span>
+                      </motion.button>
+                    </div>
+                  </div>
+                ) : (
+                  <SwipeConfirm
+                    onConfirm={handleConfirmOrder}
+                    isSubmitting={isSubmitting}
+                    isSuccess={isSuccess}
+                    isPendingMode={saveAsPending}
+                  />
+                )}
               </div>
             )}
           </motion.div>
@@ -495,5 +605,101 @@ const styles = {
     padding: '16px 24px',
     borderTop: '1px solid var(--border)',
     backgroundColor: 'var(--surface)',
+  },
+  pendingCheckboxCard: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+    minHeight: '44px',
+    padding: '12px 14px',
+    borderRadius: 'var(--radius-md)',
+    borderWidth: '1.5px',
+    borderStyle: 'solid',
+    cursor: 'pointer',
+    transition: 'all 0.15s ease',
+  },
+  pendingCheckboxInput: {
+    width: '20px',
+    height: '20px',
+    accentColor: 'var(--accent)',
+    cursor: 'pointer',
+    flexShrink: 0,
+    margin: 0,
+  },
+  pendingCheckboxText: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '2px',
+  },
+  pendingCheckboxTitle: {
+    fontSize: '14px',
+    fontWeight: '800',
+    color: 'var(--text-primary)',
+    fontFamily: 'var(--font-heading)',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+  },
+  pendingCheckboxSub: {
+    fontSize: '12px',
+    color: 'var(--text-secondary)',
+    fontWeight: '500',
+  },
+  pendingActionsWrap: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+  },
+  pendingPlaceBtn: {
+    width: '100%',
+    height: '50px',
+    borderRadius: 'var(--radius-full)',
+    background: 'var(--accent-gradient)',
+    color: '#ffffff',
+    fontSize: '15px',
+    fontWeight: '800',
+    fontFamily: 'var(--font-heading)',
+    border: 'none',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '8px',
+    boxShadow: '0 4px 16px rgba(230, 126, 34, 0.25)',
+  },
+  pendingSecondaryRow: {
+    display: 'grid',
+    gridTemplateColumns: '1fr 1fr',
+    gap: '10px',
+  },
+  pendingUpdateBtn: {
+    height: '44px',
+    borderRadius: 'var(--radius-full)',
+    backgroundColor: 'var(--accent-light)',
+    color: 'var(--accent)',
+    border: '1.5px solid rgba(230, 126, 34, 0.3)',
+    fontSize: '14px',
+    fontWeight: '700',
+    fontFamily: 'var(--font-heading)',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '6px',
+  },
+  pendingDeleteBtn: {
+    height: '44px',
+    borderRadius: 'var(--radius-full)',
+    backgroundColor: 'var(--danger-light)',
+    color: 'var(--danger)',
+    border: '1.5px solid rgba(231, 76, 60, 0.25)',
+    fontSize: '14px',
+    fontWeight: '700',
+    fontFamily: 'var(--font-heading)',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '6px',
   },
 };

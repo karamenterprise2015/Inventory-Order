@@ -123,7 +123,7 @@ export default function AnalyticsDashboard({
   // ─── Filtered Orders Memo ──────────────────────────────
   const filteredOrders = useMemo(() => {
     return ordersList.filter(order => {
-      if (order.status === 'Cancelled') return false;
+      if (order.status === 'Cancelled' || order.status === 'Pending') return false;
       const orderDate = new Date(order.createdAt);
 
       if (selectedYear && selectedYear !== 'all' && selectedYear !== '' && !isNaN(selectedYear)) {

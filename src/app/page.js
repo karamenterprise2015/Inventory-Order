@@ -5,13 +5,14 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Moon, Sun, ShoppingCart, RefreshCw, ArrowRight,
   ClipboardList, ChevronRight, AlertCircle, X, Clock,
-  Eye, EyeOff, MessageCircle, CheckCircle2, Copy, Check, Flame, ShoppingBag
+  Eye, EyeOff, MessageCircle, CheckCircle2, Copy, Check, Flame, ShoppingBag, Trash2, Plus
 } from 'lucide-react';
 import BottomNavigation from '@/components/BottomNavigation';
 import QuantitySelector from '@/components/QuantitySelector';
 import CartDrawer from '@/components/CartDrawer';
 import ShowOrder from '@/components/ShowOrder';
 import AnalyticsDashboard from '@/components/AnalyticsDashboard';
+import AddCatalogModal from '@/components/AddCatalogModal';
 
 const categoryEmojis = {
   'Bakery': '🥖',
@@ -38,12 +39,14 @@ const fadeInUp = {
 export default function Home() {
   const [activeTab, setActiveTab] = useState('catalog');
   const [items, setItems] = useState([]);
+  const [catalogCategories, setCatalogCategories] = useState([]);
   const [orders, setOrders] = useState([]);
   const [cart, setCart] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('');
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [isAddCatalogOpen, setIsAddCatalogOpen] = useState(false);
   const [theme, setTheme] = useState('light');
   const [showPrice, setShowPrice] = useState(false);
 
@@ -52,6 +55,9 @@ export default function Home() {
   const [orderToCancel, setOrderToCancel] = useState(null);
   const [orderToView, setOrderToView] = useState(null);
   const [reorderOrderId, setReorderOrderId] = useState(null);
+  const [activePendingOrder, setActivePendingOrder] = useState(null);
+  const [pendingToDelete, setPendingToDelete] = useState(null);
+  const [pendingToast, setPendingToast] = useState(null);
   const [confirmedOrder, setConfirmedOrder] = useState(null);
   const [copiedToClipboard, setCopiedToClipboard] = useState(false);
   const [confettiPieces, setConfettiPieces] = useState([]);
@@ -95,6 +101,15 @@ export default function Home() {
       .catch(e => console.error('Failed to load items:', e))
       .finally(() => setLoading(false));
 
+    fetch('/api/categories')
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && Array.isArray(d.categories)) {
+          setCatalogCategories(d.categories);
+        }
+      })
+      .catch(e => console.error('Failed to load categories:', e));
+
     fetchOrders();
   }, []);
 
@@ -133,12 +148,30 @@ export default function Home() {
   };
 
   // ─── Data ──────────────────────────────────────────────
-  const categories = Array.from(new Set(items.map(i => i.category)));
+  const mergedEmojiMap = {
+    ...categoryEmojis,
+    ...Object.fromEntries(catalogCategories.map(c => [c.name, c.emoji || '📦'])),
+  };
+  const categories = Array.from(new Set([
+    ...items.map(i => i.category),
+    ...catalogCategories.map(c => c.name),
+  ]));
+  const modalCategories = categories.map(name => ({
+    name,
+    emoji: mergedEmojiMap[name] || '📦',
+  }));
   const filteredItems = items.filter(i =>
     i.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     i.category.toLowerCase().includes(searchQuery.toLowerCase())
   );
   const cartCount = cart.reduce((s, i) => s + i.quantity, 0);
+  const pendingOrders = orders.filter(o => o.status === 'Pending');
+  const historyOrders = orders.filter(o => o.status !== 'Pending');
+
+  const showPendingToast = (message) => {
+    setPendingToast(message);
+    setTimeout(() => setPendingToast(null), 3200);
+  };
 
   // ─── Scrollspy ─────────────────────────────────────────
   useEffect(() => {
@@ -213,16 +246,20 @@ export default function Home() {
   const handlePlaceOrder = async (formData) => {
     setIsSubmitting(true);
     try {
-      const isUpdating = Boolean(reorderOrderId);
+      const isUpdatingExisting = Boolean(reorderOrderId || activePendingOrder);
+      const isSavingPending = Boolean(formData.saveAsPending && !isUpdatingExisting);
       const url = '/api/orders';
-      const method = isUpdating ? 'PUT' : 'POST';
+      const method = isUpdatingExisting ? 'PUT' : 'POST';
       const payload = {
         personName: formData.personName,
         notes: formData.notes,
         items: cart.map(i => ({ id: i.id, name: i.name, category: i.category, unit: i.unit, quantity: i.quantity })),
+        status: isSavingPending ? 'Pending' : 'Ordered',
       };
 
-      if (isUpdating) {
+      if (activePendingOrder) {
+        payload.orderId = activePendingOrder.id;
+      } else if (reorderOrderId) {
         payload.orderId = reorderOrderId;
       }
 
@@ -234,14 +271,19 @@ export default function Home() {
       const data = await res.json();
       if (data.success) {
         setIsSuccess(true);
-        triggerConfetti();
         fetchOrders();
         setCart([]);
         setReorderOrderId(null);
+        setActivePendingOrder(null);
         setIsSubmitting(false);
         setIsSuccess(false);
         setIsCartOpen(false);
-        setConfirmedOrder(data.order);
+        if (isSavingPending) {
+          showPendingToast('Saved to Pending Orders!');
+        } else {
+          triggerConfetti();
+          setConfirmedOrder(data.order);
+        }
       } else {
         alert(data.error || 'Failed to submit order');
         setIsSubmitting(false);
@@ -250,6 +292,70 @@ export default function Home() {
       alert('Error submitting order. Please check connection.');
       setIsSubmitting(false);
     }
+  };
+
+  const handleUpdatePendingOrder = async (formData) => {
+    if (!activePendingOrder) return;
+    setIsSubmitting(true);
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: activePendingOrder.id,
+          personName: formData.personName,
+          notes: formData.notes,
+          items: cart.map(i => ({ id: i.id, name: i.name, category: i.category, unit: i.unit, quantity: i.quantity })),
+          status: 'Pending',
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        fetchOrders();
+        setCart([]);
+        setActivePendingOrder(null);
+        setIsCartOpen(false);
+        showPendingToast('Pending list updated!');
+      } else {
+        alert(data.error || 'Failed to update pending list');
+      }
+    } catch (e) {
+      alert('Error updating pending list. Please check connection.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeletePendingOrder = async (orderId) => {
+    try {
+      const res = await fetch(`/api/orders?id=${orderId}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (data.success) {
+        fetchOrders();
+        setPendingToDelete(null);
+        if (activePendingOrder?.id === orderId) {
+          setActivePendingOrder(null);
+          setCart([]);
+          setIsCartOpen(false);
+        }
+        showPendingToast('Pending list deleted');
+      } else {
+        alert(data.error || 'Failed to delete pending list');
+      }
+    } catch (e) {
+      alert('Error deleting pending list.');
+    }
+  };
+
+  const handleSelectPendingOrder = (order) => {
+    const restored = order.items.map(o => {
+      const base = items.find(i => i.id === o.id) || {};
+      return { id: o.id, name: o.name, category: o.category, unit: o.unit, quantity: o.quantity, image: base.image || '' };
+    });
+    setCart(restored);
+    setReorderOrderId(null);
+    setActivePendingOrder(order);
+    setActiveTab('catalog');
   };
 
   const formatWhatsAppMessage = (order) => {
@@ -336,7 +442,7 @@ export default function Home() {
       ))}
 
       {/* Sidebar Nav (desktop only — rendered by BottomNavigation) */}
-      <BottomNavigation activeTab={activeTab} setActiveTab={setActiveTab} />
+      <BottomNavigation activeTab={activeTab} setActiveTab={setActiveTab} pendingCount={pendingOrders.length} />
 
       {/* Main Content */}
       <main className="app-main">
@@ -353,10 +459,25 @@ export default function Home() {
               </div>
             </div>
             <h1 className="desktop-only" style={styles.headerTitleDesktop}>
-              {activeTab === 'catalog' ? 'Products' : activeTab === 'orders' ? 'Order History' : 'Reports'}
+              {activeTab === 'catalog'
+                ? 'Products'
+                : activeTab === 'pending'
+                  ? 'Pending Orders'
+                  : activeTab === 'orders'
+                    ? 'Order History'
+                    : 'Reports'}
             </h1>
           </div>
           <div style={styles.headerActions}>
+            <motion.button
+              whileTap={{ scale: 0.95 }}
+              onClick={() => setIsAddCatalogOpen(true)}
+              style={styles.addCatalogBtn}
+              aria-label="Add product or category"
+            >
+              <Plus size={16} strokeWidth={2.5} />
+              <span>Add</span>
+            </motion.button>
             <motion.button
               whileTap={{ scale: 0.9 }}
               onClick={toggleTheme}
@@ -384,6 +505,38 @@ export default function Home() {
         <div style={styles.contentArea}>
           {activeTab === 'catalog' ? (
             <>
+              {/* Active Pending List Banner */}
+              {activePendingOrder && (
+                <div style={styles.activePendingBanner}>
+                  <div style={styles.activePendingInfo}>
+                    <Clock size={16} color="var(--accent)" style={{ flexShrink: 0 }} />
+                    <div>
+                      <span style={styles.activePendingTitle}>
+                        Editing Pending List · {activePendingOrder.personName}
+                      </span>
+                      <span style={styles.activePendingSub}>
+                        Adjust products below, then open Order Panel for Place Order / Update / Delete
+                      </span>
+                    </div>
+                  </div>
+                  <div style={styles.activePendingBtns}>
+                    <button
+                      onClick={() => setIsCartOpen(true)}
+                      style={styles.activePendingOpenBtn}
+                    >
+                      Open Panel
+                    </button>
+                    <button
+                      onClick={() => { setActivePendingOrder(null); setCart([]); }}
+                      style={styles.activePendingCloseBtn}
+                      aria-label="Exit pending list"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Search + Category Bar */}
               <div style={styles.toolbar}>
                 <div style={styles.searchWrap}>
@@ -406,7 +559,7 @@ export default function Home() {
                   <div style={styles.categoryBar} className="no-scrollbar">
                     {categories.map(cat => {
                       const isActive = activeCategory === cat;
-                      const emoji = categoryEmojis[cat] || '📦';
+                      const emoji = mergedEmojiMap[cat] || '📦';
                       return (
                         <button
                           key={cat}
@@ -448,7 +601,7 @@ export default function Home() {
                   {categories.map(cat => {
                     const catItems = filteredItems.filter(i => i.category === cat);
                     if (catItems.length === 0) return null;
-                    const emoji = categoryEmojis[cat] || '📦';
+                    const emoji = mergedEmojiMap[cat] || '📦';
                     return (
                       <div
                         key={cat}
@@ -503,15 +656,126 @@ export default function Home() {
                 </div>
               )}
             </>
+          ) : activeTab === 'pending' ? (
+            /* ─── Pending Orders Tab ─── */
+            <>
+              <div style={styles.ordersHeader}>
+                <h2 style={styles.sectionTitle}>Pending Orders</h2>
+                <span style={styles.orderCount}>{pendingOrders.length} {pendingOrders.length === 1 ? 'list' : 'lists'}</span>
+              </div>
+
+              {pendingOrders.length === 0 ? (
+                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={styles.emptyState}>
+                  <div style={styles.emptyCircle}>
+                    <Clock size={32} color="var(--text-muted)" />
+                  </div>
+                  <h3 style={styles.emptyTitle}>No pending lists</h3>
+                  <p style={styles.emptyDesc}>Tick &ldquo;Save as Pending Order&rdquo; when placing an order to save it for later</p>
+                  <motion.button
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => setActiveTab('catalog')}
+                    style={styles.primaryBtn}
+                  >
+                    Browse Products
+                  </motion.button>
+                </motion.div>
+              ) : (
+                <motion.div variants={staggerContainer} initial="hidden" animate="show" style={styles.ordersList}>
+                  {pendingOrders.map(order => {
+                    const initials = order.personName
+                      ? order.personName.trim().split(/\s+/).map(n => n[0]).join('').toUpperCase().slice(0, 2) : '?';
+                    const dateStr = new Date(order.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+                    const timeStr = new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+                    return (
+                      <motion.div
+                        key={order.id}
+                        variants={fadeInUp}
+                        whileHover={{ y: -2, boxShadow: 'var(--shadow-md)' }}
+                        onClick={() => handleSelectPendingOrder(order)}
+                        style={{
+                          ...styles.orderCard,
+                          borderColor: 'rgba(230, 126, 34, 0.28)',
+                        }}
+                      >
+                        <div style={styles.orderCardTop}>
+                          <div style={styles.orderMeta}>
+                            <span style={styles.orderId}>#{order.id.slice(-6).toUpperCase()}</span>
+                            <span style={{
+                              ...styles.statusBadge,
+                              backgroundColor: 'var(--accent-light)',
+                              color: 'var(--accent)',
+                            }}>
+                              <span style={{
+                                width: '5px', height: '5px', borderRadius: '50%',
+                                backgroundColor: 'var(--accent)',
+                                marginRight: '5px',
+                              }} />
+                              Pending
+                            </span>
+                          </div>
+                          <span style={styles.orderDate}>{dateStr} · {timeStr}</span>
+                        </div>
+
+                        <div style={styles.orderPerson}>
+                          <div style={styles.avatar}>{initials}</div>
+                          <div>
+                            <span style={styles.personName}>{order.personName}</span>
+                            <span style={styles.personSub}>{order.totalItems} {order.totalItems === 1 ? 'item' : 'items'}</span>
+                          </div>
+                        </div>
+
+                        {order.notes && (
+                          <p style={styles.pendingNotesPreview}>📝 {order.notes}</p>
+                        )}
+
+                        {/* Preview */}
+                        <div style={styles.orderPreview}>
+                          {order.items.slice(0, 3).map((it, idx) => (
+                            <div key={idx} style={styles.previewRow}>
+                              <span style={styles.previewName}>{it.name}</span>
+                              <span style={styles.previewQty}>{it.quantity}{it.unit || ''}</span>
+                            </div>
+                          ))}
+                          {order.items.length > 3 && (
+                            <span style={styles.previewMore}>+{order.items.length - 3} more</span>
+                          )}
+                        </div>
+
+                        {/* Actions */}
+                        <div style={styles.orderActions}>
+                          <motion.button
+                            whileTap={{ scale: 0.95 }}
+                            onClick={e => { e.stopPropagation(); setPendingToDelete(order); }}
+                            style={styles.cancelBtn}
+                          >
+                            <Trash2 size={13} style={{ marginRight: '5px' }} />
+                            Delete
+                          </motion.button>
+                          <motion.button
+                            whileTap={{ scale: 0.95 }}
+                            onClick={e => { e.stopPropagation(); handleSelectPendingOrder(order); }}
+                            style={styles.pendingOpenListBtn}
+                          >
+                            <span>Open List</span>
+                            <ChevronRight size={15} />
+                          </motion.button>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </>
           ) : activeTab === 'orders' ? (
             /* ─── Orders Tab ─── */
             <>
               <div style={styles.ordersHeader}>
                 <h2 style={styles.sectionTitle}>Order History</h2>
-                <span style={styles.orderCount}>{orders.length} orders</span>
+                <span style={styles.orderCount}>{historyOrders.length} orders</span>
               </div>
 
-              {orders.length === 0 ? (
+              {historyOrders.length === 0 ? (
                 <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={styles.emptyState}>
                   <div style={styles.emptyCircle}>
                     <ClipboardList size={32} color="var(--text-muted)" />
@@ -528,7 +792,7 @@ export default function Home() {
                 </motion.div>
               ) : (
                 <motion.div variants={staggerContainer} initial="hidden" animate="show" style={styles.ordersList}>
-                  {orders.map(order => {
+                  {historyOrders.map(order => {
                     const initials = order.personName
                       ? order.personName.trim().split(/\s+/).map(n => n[0]).join('').toUpperCase().slice(0, 2) : '?';
                     const dateStr = new Date(order.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
@@ -675,6 +939,9 @@ export default function Home() {
           isSubmitting={isSubmitting}
           isSuccess={isSuccess}
           reorderOrderId={reorderOrderId}
+          activePendingOrder={activePendingOrder}
+          onUpdatePending={handleUpdatePendingOrder}
+          onDeletePending={(order) => setPendingToDelete(order)}
         />
 
         {/* ─── Show Order Detail ─── */}
@@ -797,6 +1064,73 @@ export default function Home() {
             </>
           )}
         </AnimatePresence>
+
+        {/* ─── Delete Pending List Confirmation Dialog ─── */}
+        <AnimatePresence>
+          {pendingToDelete && (
+            <>
+              <motion.div
+                initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                onClick={() => setPendingToDelete(null)}
+                style={styles.dialogOverlay}
+              />
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                style={styles.dialogBox}
+              >
+                <div style={styles.dialogHeader}>
+                  <Trash2 size={22} color="var(--danger)" />
+                  <h3 style={styles.dialogTitle}>Delete Pending List?</h3>
+                </div>
+                <p style={styles.dialogMsg}>
+                  Are you sure you want to delete this pending list for <strong>{pendingToDelete.personName}</strong>? This cannot be undone.
+                </p>
+                <div style={styles.dialogActions}>
+                  <motion.button whileTap={{ scale: 0.95 }} onClick={() => setPendingToDelete(null)} style={styles.dialogKeep}>
+                    Keep List
+                  </motion.button>
+                  <motion.button whileTap={{ scale: 0.95 }} onClick={() => handleDeletePendingOrder(pendingToDelete.id)} style={styles.dialogConfirm}>
+                    Yes, Delete
+                  </motion.button>
+                </div>
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
+
+        {/* ─── Add Product & Category Panel ─── */}
+        <AddCatalogModal
+          isOpen={isAddCatalogOpen}
+          onClose={() => setIsAddCatalogOpen(false)}
+          categories={modalCategories}
+          onProductAdded={(newItem) => {
+            setItems(prev => [...prev, newItem]);
+            setActiveCategory(newItem.category);
+            setActiveTab('catalog');
+            showPendingToast(`Added "${newItem.name}"`);
+          }}
+          onCategoryAdded={(newCat) => {
+            setCatalogCategories(prev => [...prev, newCat]);
+            showPendingToast(`Category "${newCat.name}" added`);
+          }}
+        />
+
+        {/* ─── Pending Toast Notification ─── */}
+        <AnimatePresence>
+          {pendingToast && (
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 20 }}
+              style={styles.pendingToast}
+            >
+              <Clock size={16} color="#fff" />
+              <span>{pendingToast}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
     </div>
   );
@@ -837,7 +1171,14 @@ const styles = {
   },
   headerSub: { fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600' },
   headerTitleDesktop: { fontSize: '22px', fontWeight: '800', color: 'var(--text-primary)', margin: 0 },
-  headerActions: { display: 'flex', gap: '8px' },
+  headerActions: { display: 'flex', gap: '8px', alignItems: 'center' },
+  addCatalogBtn: {
+    height: '40px', padding: '0 14px', borderRadius: 'var(--radius-full)',
+    background: 'var(--accent-gradient)', color: '#ffffff',
+    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px',
+    border: 'none', cursor: 'pointer', fontSize: '13px', fontWeight: '700',
+    fontFamily: 'var(--font-heading)', boxShadow: '0 4px 12px rgba(230, 126, 34, 0.25)',
+  },
   iconBtn: {
     width: '40px', height: '40px', borderRadius: 'var(--radius-full)',
     backgroundColor: 'var(--surface-secondary)', color: 'var(--text-secondary)',
@@ -1176,5 +1517,102 @@ const styles = {
     padding: '10px 20px', borderRadius: 'var(--radius-full)',
     backgroundColor: 'var(--danger)', color: '#fff',
     fontSize: '13px', fontWeight: '700', border: 'none', cursor: 'pointer',
+  },
+
+  /* Pending Orders UI */
+  activePendingBanner: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '12px',
+    padding: '12px 16px',
+    marginBottom: '14px',
+    borderRadius: 'var(--radius-md)',
+    backgroundColor: 'var(--accent-light)',
+    border: '1.5px solid rgba(230, 126, 34, 0.35)',
+    flexWrap: 'wrap',
+  },
+  activePendingInfo: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    flex: 1,
+    minWidth: '200px',
+  },
+  activePendingTitle: {
+    display: 'block',
+    fontSize: '13px',
+    fontWeight: '800',
+    color: 'var(--text-primary)',
+    fontFamily: 'var(--font-heading)',
+  },
+  activePendingSub: {
+    display: 'block',
+    fontSize: '12px',
+    color: 'var(--text-secondary)',
+    fontWeight: '500',
+  },
+  activePendingBtns: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+  },
+  activePendingOpenBtn: {
+    padding: '8px 14px',
+    borderRadius: 'var(--radius-full)',
+    backgroundColor: 'var(--accent)',
+    color: '#ffffff',
+    fontSize: '12px',
+    fontWeight: '700',
+    border: 'none',
+    cursor: 'pointer',
+  },
+  activePendingCloseBtn: {
+    width: '30px',
+    height: '30px',
+    borderRadius: 'var(--radius-full)',
+    backgroundColor: 'var(--surface)',
+    color: 'var(--text-secondary)',
+    border: '1px solid var(--border)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+  },
+  pendingNotesPreview: {
+    fontSize: '12px',
+    color: 'var(--text-secondary)',
+    marginBottom: '10px',
+    fontStyle: 'italic',
+  },
+  pendingOpenListBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    padding: '8px 14px',
+    borderRadius: 'var(--radius-full)',
+    backgroundColor: 'var(--accent-light)',
+    color: 'var(--accent)',
+    fontSize: '12px',
+    fontWeight: '700',
+    border: '1px solid rgba(230, 126, 34, 0.25)',
+    cursor: 'pointer',
+  },
+  pendingToast: {
+    position: 'fixed',
+    bottom: '90px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    backgroundColor: 'var(--text-primary)',
+    color: '#ffffff',
+    padding: '10px 18px',
+    borderRadius: 'var(--radius-full)',
+    fontSize: '13px',
+    fontWeight: '700',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    boxShadow: 'var(--shadow-lg)',
+    zIndex: 3500,
   },
 };
